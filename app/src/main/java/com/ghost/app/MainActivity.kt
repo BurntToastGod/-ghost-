@@ -1,0 +1,179 @@
+package com.ghost.app
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var geckoView: GeckoView
+    private lateinit var runtime: org.mozilla.geckoview.GeckoRuntime
+    private var session: GeckoSession? = null
+    private var extensionPort: WebExtension.Port? = null
+    private var mediaService: GhostMediaService? = null
+    private var serviceBound = false
+
+    private val requestNotifications =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                bindMediaService()
+            }
+        }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? GhostMediaService.LocalBinder ?: return
+            mediaService = binder.getService()
+            mediaService?.setCommandListener(::sendCommand)
+            serviceBound = true
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            mediaService?.setCommandListener(null)
+            mediaService = null
+            serviceBound = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        geckoView = findViewById(R.id.gecko_view)
+        runtime = (application as GhostApplication).geckoRuntime
+        loadExtensionAndSession()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            bindMediaService()
+        }
+    }
+
+    private fun bindMediaService() {
+        val serviceIntent = Intent(this, GhostMediaService::class.java)
+        ContextCompat.startForegroundService(this, serviceIntent)
+        serviceBound = bindService(
+            serviceIntent.setAction(GhostMediaService.ACTION_LOCAL_BIND),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+    }
+
+    private fun loadExtensionAndSession() {
+        val extension = WebExtension(
+            EXTENSION_ID,
+            "resource://android/assets/extension/",
+            WebExtension.Flags.ALLOW_CONTENT_MESSAGING
+        )
+        runtime.webExtensionController
+            .ensureBuiltIn(
+                extension.id,
+                extension.url
+            )
+            .accept(
+                { extension ->
+                    extension?.setMessageDelegate(messageDelegate, NATIVE_APP)
+                    runOnUiThread { createSession() }
+                },
+                { error ->
+                    Log.e(TAG, "Extension installation failed", error)
+                }
+            )
+    }
+
+    private fun createSession() {
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(false)
+            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
+            .build()
+
+        session = GeckoSession(settings).apply {
+            open(runtime)
+            geckoView.setSession(this)
+            loadUri(startUrl())
+        }
+    }
+
+    private fun startUrl(): String {
+        val candidate = intent.getStringExtra(EXTRA_START_URL) ?: DEFAULT_START_URL
+        val uri = Uri.parse(candidate)
+        val scheme = uri.scheme
+        return if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) {
+            uri.toString()
+        } else {
+            DEFAULT_START_URL
+        }
+    }
+
+    private val messageDelegate = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            extensionPort = port
+            port.setDelegate(portDelegate)
+        }
+
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender
+        ): GeckoResult<Any>? = null
+    }
+
+    private val portDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: JSONObject, port: WebExtension.Port) {
+            if (message.optString("type") != "MEDIA_STATE") return
+            val payload = message.optJSONObject("payload") ?: return
+            mediaService?.updatePlaybackState(
+                title = payload.optString("track", "Unknown"),
+                artist = payload.optString("artist", "Unknown"),
+                artwork = payload.optString("artwork").takeIf { it.isNotBlank() },
+                isPlaying = payload.optBoolean("isPlaying", false),
+                position = payload.optLong("position", 0L)
+            )
+        }
+
+        override fun onDisconnect(port: WebExtension.Port) {
+            if (extensionPort === port) extensionPort = null
+        }
+    }
+
+    private fun sendCommand(command: String) {
+        extensionPort?.postMessage(JSONObject().put("type", command))
+    }
+
+    override fun onDestroy() {
+        mediaService?.setCommandListener(null)
+        if (serviceBound) unbindService(serviceConnection)
+        extensionPort?.disconnect()
+        extensionPort = null
+        session?.close()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_START_URL = "com.ghost.app.START_URL"
+        private const val DEFAULT_START_URL = "https://example.com"
+        private const val EXTENSION_ID = "ghost-bridge@example.com"
+        private const val NATIVE_APP = "ghost"
+        private const val TAG = "Ghost"
+    }
+}
