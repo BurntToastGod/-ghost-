@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -54,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        showLastCrashIfAny()
 
         geckoView = findViewById(R.id.gecko_view)
         runtime = (application as GhostApplication).geckoRuntime
@@ -70,13 +74,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindMediaService() {
-        val serviceIntent = Intent(this, GhostMediaService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
-        serviceBound = bindService(
-            serviceIntent.setAction(GhostMediaService.ACTION_LOCAL_BIND),
-            serviceConnection,
-            Context.BIND_AUTO_CREATE
-        )
+        // Media controls are optional; never let them take the app down.
+        try {
+            val serviceIntent = Intent(this, GhostMediaService::class.java)
+            ContextCompat.startForegroundService(this, serviceIntent)
+            serviceBound = bindService(
+                Intent(this, GhostMediaService::class.java)
+                    .setAction(GhostMediaService.ACTION_LOCAL_BIND),
+                serviceConnection,
+                Context.BIND_AUTO_CREATE
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start media service", e)
+        }
+    }
+
+    private fun showLastCrashIfAny() {
+        val file = GhostApplication.crashFile(this)
+        if (!file.exists()) return
+        val trace = file.readText()
+        file.delete()
+        AlertDialog.Builder(this)
+            .setTitle("Ghost crashed last time")
+            .setMessage(trace.take(4000))
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Ghost crash", trace))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun loadExtensionAndSession() {
