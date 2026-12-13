@@ -13,8 +13,13 @@ import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
 import android.view.View
-import android.widget.EditText
-import android.widget.ImageButton
+import android.widget.Button
+import android.widget.TextView
+import androidx.appcompat.widget.PopupMenu
+import androidx.appcompat.widget.Toolbar
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
@@ -27,13 +32,13 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var settingsDrawer: View
-    private lateinit var menuScrim: View
-    private lateinit var startUrlEdit: EditText
-    private lateinit var desktopModeSwitch: SwitchCompat
-    private lateinit var privateModeSwitch: SwitchCompat
-    private lateinit var preferences: SharedPreferences
     private lateinit var geckoView: GeckoView
+    private lateinit var popupContainer: View
+    private lateinit var popupView: GeckoView
+    private lateinit var popupTitle: TextView
+    private var popupSession: GeckoSession? = null
+    private var popupCanGoBack = false
+    private var loadedStartUrl: String? = null
     private lateinit var runtime: org.mozilla.geckoview.GeckoRuntime
     private var session: GeckoSession? = null
     private var extensionPort: WebExtension.Port? = null
@@ -65,10 +70,15 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        showLastCrashIfAny()
 
         geckoView = findViewById(R.id.gecko_view)
-        preferences = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        setupSettingsDrawer()
+        popupContainer = findViewById(R.id.popup_container)
+        popupView = findViewById(R.id.popup_view)
+        popupTitle = findViewById(R.id.popup_title)
+        findViewById<Button>(R.id.popup_close).setOnClickListener { closePopup() }
+        val topBar = findViewById<Toolbar>(R.id.top_bar)
+        topBar.setNavigationOnClickListener { showGhostMenu(it) }
         runtime = (application as GhostApplication).geckoRuntime
         loadExtensionAndSession()
 
@@ -83,84 +93,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindMediaService() {
-        val serviceIntent = Intent(this, GhostMediaService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
-        serviceBound = bindService(
-            serviceIntent.setAction(GhostMediaService.ACTION_LOCAL_BIND),
-            serviceConnection,
-            Context.BIND_AUTO_CREATE
-        )
-    }
-
-    private fun setupSettingsDrawer() {
-        settingsDrawer = findViewById(R.id.settings_drawer)
-        menuScrim = findViewById(R.id.menu_scrim)
-        startUrlEdit = findViewById(R.id.start_url)
-        desktopModeSwitch = findViewById(R.id.desktop_mode)
-        privateModeSwitch = findViewById(R.id.private_mode)
-
-        startUrlEdit.setText(
-            preferences.getString(
-                KEY_START_URL,
-                intent.getStringExtra(EXTRA_START_URL) ?: DEFAULT_START_URL
+        // Media controls are optional; never let them take the app down.
+        try {
+            val serviceIntent = Intent(this, GhostMediaService::class.java)
+            ContextCompat.startForegroundService(this, serviceIntent)
+            serviceBound = bindService(
+                Intent(this, GhostMediaService::class.java)
+                    .setAction(GhostMediaService.ACTION_LOCAL_BIND),
+                serviceConnection,
+                Context.BIND_AUTO_CREATE
             )
-        )
-        desktopModeSwitch.isChecked = preferences.getBoolean(KEY_DESKTOP_MODE, true)
-        privateModeSwitch.isChecked = preferences.getBoolean(KEY_PRIVATE_MODE, false)
-
-        findViewById<ImageButton>(R.id.menu_button).setOnClickListener {
-            openSettingsDrawer()
-        }
-        menuScrim.setOnClickListener { closeSettingsDrawer() }
-        findViewById<View>(R.id.apply_settings).setOnClickListener {
-            applySettings()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start media service", e)
         }
     }
 
-    private fun openSettingsDrawer() {
-        startUrlEdit.setText(
-            preferences.getString(
-                KEY_START_URL,
-                intent.getStringExtra(EXTRA_START_URL) ?: DEFAULT_START_URL
-            )
-        )
-        desktopModeSwitch.isChecked = preferences.getBoolean(KEY_DESKTOP_MODE, true)
-        privateModeSwitch.isChecked = preferences.getBoolean(KEY_PRIVATE_MODE, false)
-        menuScrim.visibility = View.VISIBLE
-        settingsDrawer.visibility = View.VISIBLE
-    }
-
-    private fun closeSettingsDrawer() {
-        settingsDrawer.visibility = View.GONE
-        menuScrim.visibility = View.GONE
-    }
-
-    private fun applySettings() {
-        val candidate = startUrlEdit.text.toString().trim()
-        val normalizedUrl = normalizeStartUrl(candidate)
-
-        preferences.edit()
-            .putString(KEY_START_URL, normalizedUrl)
-            .putBoolean(KEY_DESKTOP_MODE, desktopModeSwitch.isChecked)
-            .putBoolean(KEY_PRIVATE_MODE, privateModeSwitch.isChecked)
-            .apply()
-
-        startUrlEdit.setText(normalizedUrl)
-        closeSettingsDrawer()
-        session?.close()
-        createSession()
+    private fun showLastCrashIfAny() {
+        val file = GhostApplication.crashFile(this)
+        if (!file.exists()) return
+        val trace = file.readText()
+        file.delete()
+        AlertDialog.Builder(this)
+            .setTitle("Ghost crashed last time")
+            .setMessage(trace.take(4000))
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Ghost crash", trace))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun loadExtensionAndSession() {
-        val extension = WebExtension(
-            EXTENSION_ID,
-            "resource://android/assets/extension/",
-            WebExtension.Flags.ALLOW_CONTENT_MESSAGING
-        )
         runtime.webExtensionController
             .ensureBuiltIn(
-                extension.id,
-                extension.url
+                EXTENSION_URI,
+                EXTENSION_ID
             )
             .accept(
                 { extension ->
@@ -169,42 +137,154 @@ class MainActivity : AppCompatActivity() {
                 },
                 { error ->
                     Log.e(TAG, "Extension installation failed", error)
+                    runOnUiThread { createSession() }
                 }
             )
     }
 
-    private fun createSession() {
-        val settings = GeckoSessionSettings.Builder()
-            .usePrivateMode(preferences.getBoolean(KEY_PRIVATE_MODE, false))
-            .viewportMode(
-                if (preferences.getBoolean(KEY_DESKTOP_MODE, true)) {
-                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
-                } else {
-                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-                }
-            )
-            .build()
+    private fun sessionSettings() = GeckoSessionSettings.Builder()
+        .usePrivateMode(false)
+        .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+        .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+        .build()
 
-        session = GeckoSession(settings).apply {
+    private fun createSession() {
+        if (session != null) return
+        val start = startUrl()
+        loadedStartUrl = start
+        session = GeckoSession(sessionSettings()).apply {
+            permissionDelegate = sitePermissions
+            navigationDelegate = navigation
             open(runtime)
             geckoView.setSession(this)
-            loadUri(startUrl())
+            loadUri(start)
         }
     }
 
     private fun startUrl(): String {
-        val candidate = intent.getStringExtra(EXTRA_START_URL) ?: DEFAULT_START_URL
-        val preferenceUrl = preferences.getString(KEY_START_URL, candidate)
-        return normalizeStartUrl(preferenceUrl ?: candidate)
+        val candidate = intent.getStringExtra(EXTRA_START_URL)
+            ?: StartPageSettings.get(this)
+        return StartPageSettings.normalize(candidate) ?: StartPageSettings.DEFAULT_URL
     }
 
-    private fun normalizeStartUrl(candidate: String): String {
-        val uri = Uri.parse(candidate)
-        val scheme = uri.scheme
-        return if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) {
-            uri.toString()
-        } else {
-            DEFAULT_START_URL
+    // Generic web media wrappers need DRM and audible autoplay to play media.
+    private val sitePermissions = object : GeckoSession.PermissionDelegate {
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission
+        ): GeckoResult<Int> {
+            val allowed = when (perm.permission) {
+                GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> true
+                else -> false
+            }
+            return GeckoResult.fromValue(
+                if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+            )
+        }
+    }
+
+    private var canGoBack = false
+
+    private val navigation = object : GeckoSession.NavigationDelegate {
+        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+            this@MainActivity.canGoBack = canGoBack
+        }
+
+        // Sign-in pop-ups need a real second window so authentication can
+        // return to the wrapped site and close itself.
+        override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
+            return GeckoResult.fromValue(openPopup(uri))
+        }
+    }
+
+    private fun openPopup(uri: String): GeckoSession {
+        popupSession?.let { closePopup() }
+        val popup = GeckoSession(sessionSettings())
+        popup.permissionDelegate = sitePermissions
+        popup.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                popupCanGoBack = canGoBack
+            }
+
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                popupTitle.text = url?.let { Uri.parse(it).host } ?: ""
+            }
+
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                session.loadUri(uri)
+                return null
+            }
+        }
+        popup.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) {
+                runOnUiThread { closePopup() }
+            }
+        }
+        popupSession = popup
+        popupCanGoBack = false
+        popupTitle.text = Uri.parse(uri).host ?: ""
+        popupView.setSession(popup)
+        popupContainer.visibility = View.VISIBLE
+        return popup
+    }
+
+    private fun closePopup() {
+        val popup = popupSession ?: return
+        popupSession = null
+        popupContainer.visibility = View.GONE
+        popupView.releaseSession()
+        popup.close()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            popupSession != null && popupCanGoBack -> popupSession?.goBack()
+            popupSession != null -> closePopup()
+            canGoBack -> session?.goBack()
+            else -> super.onBackPressed()
+        }
+    }
+
+    private fun showGhostMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menuInflater.inflate(R.menu.ghost_menu, menu)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    R.id.menu_reload -> session?.reload()
+                    R.id.menu_app_settings ->
+                        startActivity(Intent(this@MainActivity, StartPageActivity::class.java))
+                    R.id.menu_exit -> finish()
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun openPage(url: String) {
+        closePopup()
+        session?.loadUri(url)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Reload if the start page was changed in Settings.
+        val current = session ?: return
+        val start = startUrl()
+        if (start != loadedStartUrl) {
+            loadedStartUrl = start
+            closePopup()
+            current.loadUri(start)
         }
     }
 
@@ -222,7 +302,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val portDelegate = object : WebExtension.PortDelegate {
-        override fun onPortMessage(message: JSONObject, port: WebExtension.Port) {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            if (message !is JSONObject) return
             if (message.optString("type") != "MEDIA_STATE") return
             val payload = message.optJSONObject("payload") ?: return
             mediaService?.updatePlaybackState(
@@ -243,36 +324,19 @@ class MainActivity : AppCompatActivity() {
         extensionPort?.postMessage(JSONObject().put("type", command))
     }
 
-    override fun onBackPressed() {
-        if (settingsDrawer.visibility == View.VISIBLE) {
-            closeSettingsDrawer()
-            return
-        }
-        session?.let {
-            if (it.canGoBack) {
-                it.goBack()
-                return
-            }
-        }
-        super.onBackPressed()
-    }
-
     override fun onDestroy() {
         mediaService?.setCommandListener(null)
         if (serviceBound) unbindService(serviceConnection)
         extensionPort?.disconnect()
         extensionPort = null
+        closePopup()
         session?.close()
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_START_URL = "com.ghost.app.START_URL"
-        private const val DEFAULT_START_URL = "https://example.com"
-        private const val PREFERENCES_NAME = "ghost_preferences"
-        private const val KEY_START_URL = "start_url"
-        private const val KEY_DESKTOP_MODE = "desktop_mode"
-        private const val KEY_PRIVATE_MODE = "private_mode"
+        private const val EXTENSION_URI = "resource://android/assets/extension/"
         private const val EXTENSION_ID = "ghost-bridge@example.com"
         private const val NATIVE_APP = "ghost"
         private const val TAG = "Ghost"

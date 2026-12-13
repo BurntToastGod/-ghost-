@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/menu_reload" android:title="@string/menu_reload" />
+    <item android:id="@+id/menu_app_settings" android:title="@string/app_settings" />
+    <item android:id="@+id/menu_exit" android:title="@string/exit" />
+</menu>
