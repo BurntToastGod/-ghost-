@@ -80,15 +80,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadExtensionAndSession() {
-        val extension = WebExtension(
-            EXTENSION_ID,
-            "resource://android/assets/extension/",
-            WebExtension.Flags.ALLOW_CONTENT_MESSAGING
-        )
         runtime.webExtensionController
             .ensureBuiltIn(
-                extension.id,
-                extension.url
+                EXTENSION_URI,
+                EXTENSION_ID
             )
             .accept(
                 { extension ->
@@ -139,7 +134,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val portDelegate = object : WebExtension.PortDelegate {
-        override fun onPortMessage(message: JSONObject, port: WebExtension.Port) {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            if (message !is JSONObject) return
             if (message.optString("type") != "MEDIA_STATE") return
             val payload = message.optJSONObject("payload") ?: return
             mediaService?.updatePlaybackState(
@@ -172,6 +168,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_START_URL = "com.ghost.app.START_URL"
         private const val DEFAULT_START_URL = "https://example.com"
+        private const val EXTENSION_URI = "resource://android/assets/extension/"
         private const val EXTENSION_ID = "ghost-bridge@example.com"
         private const val NATIVE_APP = "ghost"
         private const val TAG = "Ghost"
