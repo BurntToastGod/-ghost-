@@ -24,7 +24,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <activity
+            android:name=".StartPageActivity"
+            android:exported="true"
+            android:label="@string/start_page"
+            android:theme="@style/Theme.AppCompat.DayNight" />
 
         <service
             android:name=".GhostMediaService"

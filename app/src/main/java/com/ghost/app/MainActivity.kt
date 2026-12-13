@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.appcompat.app.AlertDialog
@@ -26,6 +29,12 @@ import org.mozilla.geckoview.WebExtension
 
 class MainActivity : AppCompatActivity() {
     private lateinit var geckoView: GeckoView
+    private lateinit var popupContainer: View
+    private lateinit var popupView: GeckoView
+    private lateinit var popupTitle: TextView
+    private var popupSession: GeckoSession? = null
+    private var popupCanGoBack = false
+    private var loadedStartUrl: String? = null
     private lateinit var runtime: org.mozilla.geckoview.GeckoRuntime
     private var session: GeckoSession? = null
     private var extensionPort: WebExtension.Port? = null
@@ -60,6 +69,10 @@ class MainActivity : AppCompatActivity() {
         showLastCrashIfAny()
 
         geckoView = findViewById(R.id.gecko_view)
+        popupContainer = findViewById(R.id.popup_container)
+        popupView = findViewById(R.id.popup_view)
+        popupTitle = findViewById(R.id.popup_title)
+        findViewById<Button>(R.id.popup_close).setOnClickListener { closePopup() }
         runtime = (application as GhostApplication).geckoRuntime
         loadExtensionAndSession()
 
@@ -118,35 +131,34 @@ class MainActivity : AppCompatActivity() {
                 },
                 { error ->
                     Log.e(TAG, "Extension installation failed", error)
+                    runOnUiThread { createSession() }
                 }
             )
     }
 
-    private fun createSession() {
-        val settings = GeckoSessionSettings.Builder()
-            .usePrivateMode(false)
-            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
-            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
-            .build()
+    private fun sessionSettings() = GeckoSessionSettings.Builder()
+        .usePrivateMode(false)
+        .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+        .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+        .build()
 
-        session = GeckoSession(settings).apply {
+    private fun createSession() {
+        if (session != null) return
+        val start = startUrl()
+        loadedStartUrl = start
+        session = GeckoSession(sessionSettings()).apply {
             permissionDelegate = sitePermissions
             navigationDelegate = navigation
             open(runtime)
             geckoView.setSession(this)
-            loadUri(startUrl())
+            loadUri(start)
         }
     }
 
     private fun startUrl(): String {
-        val candidate = intent.getStringExtra(EXTRA_START_URL) ?: DEFAULT_START_URL
-        val uri = Uri.parse(candidate)
-        val scheme = uri.scheme
-        return if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) {
-            uri.toString()
-        } else {
-            DEFAULT_START_URL
-        }
+        val candidate = intent.getStringExtra(EXTRA_START_URL)
+            ?: StartPageSettings.get(this)
+        return StartPageSettings.normalize(candidate) ?: StartPageSettings.DEFAULT_URL
     }
 
     // Spotify needs Widevine DRM (EME) and audible autoplay to play music.
@@ -176,16 +188,92 @@ class MainActivity : AppCompatActivity() {
             this@MainActivity.canGoBack = canGoBack
         }
 
-        // Pop-ups (e.g. "Log in with Google") open in the same view.
-        override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-            session.loadUri(uri)
-            return null
+        // Sign-in pop-ups (e.g. "Continue with Google") need a real second
+        // window that keeps its link to Spotify, so the login can hand the
+        // result back and close itself.
+        override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
+            return GeckoResult.fromValue(openPopup(uri))
         }
+    }
+
+    private fun openPopup(uri: String): GeckoSession {
+        popupSession?.let { closePopup() }
+        val popup = GeckoSession(sessionSettings())
+        popup.permissionDelegate = sitePermissions
+        popup.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                popupCanGoBack = canGoBack
+            }
+
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                popupTitle.text = url?.let { Uri.parse(it).host } ?: ""
+            }
+
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                session.loadUri(uri)
+                return null
+            }
+        }
+        popup.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) {
+                runOnUiThread { closePopup() }
+            }
+        }
+        popupSession = popup
+        popupCanGoBack = false
+        popupTitle.text = Uri.parse(uri).host ?: ""
+        popupView.setSession(popup)
+        popupContainer.visibility = View.VISIBLE
+        return popup
+    }
+
+    private fun closePopup() {
+        val popup = popupSession ?: return
+        popupSession = null
+        popupContainer.visibility = View.GONE
+        popupView.releaseSession()
+        popup.close()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (canGoBack) session?.goBack() else super.onBackPressed()
+        when {
+            popupSession != null && popupCanGoBack -> popupSession?.goBack()
+            popupSession != null -> closePopup()
+            canGoBack -> session?.goBack()
+            else -> showGhostMenu()
+        }
+    }
+
+    private fun showGhostMenu() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ghost_menu_title)
+            .setItems(arrayOf(getString(R.string.start_page), getString(R.string.exit))) { _, which ->
+                if (which == 0) {
+                    startActivity(Intent(this, StartPageActivity::class.java))
+                } else {
+                    @Suppress("DEPRECATION")
+                    super.onBackPressed()
+                }
+            }
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Reload if the start page was changed in Settings.
+        val current = session ?: return
+        val start = startUrl()
+        if (start != loadedStartUrl) {
+            loadedStartUrl = start
+            closePopup()
+            current.loadUri(start)
+        }
     }
 
     private val messageDelegate = object : WebExtension.MessageDelegate {
@@ -229,13 +317,13 @@ class MainActivity : AppCompatActivity() {
         if (serviceBound) unbindService(serviceConnection)
         extensionPort?.disconnect()
         extensionPort = null
+        closePopup()
         session?.close()
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_START_URL = "com.ghost.app.START_URL"
-        private const val DEFAULT_START_URL = "https://open.spotify.com"
         private const val EXTENSION_URI = "resource://android/assets/extension/"
         private const val EXTENSION_ID = "ghost-bridge@example.com"
         private const val NATIVE_APP = "ghost"
