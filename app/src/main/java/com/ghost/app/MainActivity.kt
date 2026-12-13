@@ -14,6 +14,8 @@ import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
+import androidx.appcompat.widget.PopupMenu
+import androidx.appcompat.widget.Toolbar
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.appcompat.app.AlertDialog
@@ -73,6 +75,8 @@ class MainActivity : AppCompatActivity() {
         popupView = findViewById(R.id.popup_view)
         popupTitle = findViewById(R.id.popup_title)
         findViewById<Button>(R.id.popup_close).setOnClickListener { closePopup() }
+        val topBar = findViewById<Toolbar>(R.id.top_bar)
+        topBar.setNavigationOnClickListener { showGhostMenu(it) }
         runtime = (application as GhostApplication).geckoRuntime
         loadExtensionAndSession()
 
@@ -246,22 +250,33 @@ class MainActivity : AppCompatActivity() {
             popupSession != null && popupCanGoBack -> popupSession?.goBack()
             popupSession != null -> closePopup()
             canGoBack -> session?.goBack()
-            else -> showGhostMenu()
+            else -> super.onBackPressed()
         }
     }
 
-    private fun showGhostMenu() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.ghost_menu_title)
-            .setItems(arrayOf(getString(R.string.start_page), getString(R.string.exit))) { _, which ->
-                if (which == 0) {
-                    startActivity(Intent(this, StartPageActivity::class.java))
-                } else {
-                    @Suppress("DEPRECATION")
-                    super.onBackPressed()
+    private fun showGhostMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menuInflater.inflate(R.menu.ghost_menu, menu)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    R.id.menu_home -> openPage("https://open.spotify.com")
+                    R.id.menu_search -> openPage("https://open.spotify.com/search")
+                    R.id.menu_library -> openPage("https://open.spotify.com/collection")
+                    R.id.menu_liked -> openPage("https://open.spotify.com/collection/tracks")
+                    R.id.menu_reload -> session?.reload()
+                    R.id.menu_start_page ->
+                        startActivity(Intent(this@MainActivity, StartPageActivity::class.java))
+                    R.id.menu_exit -> finish()
                 }
+                true
             }
-            .show()
+            show()
+        }
+    }
+
+    private fun openPage(url: String) {
+        closePopup()
+        session?.loadUri(url)
     }
 
     override fun onResume() {

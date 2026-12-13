@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/menu_home" android:title="@string/menu_home" />
+    <item android:id="@+id/menu_search" android:title="@string/menu_search" />
+    <item android:id="@+id/menu_library" android:title="@string/menu_library" />
+    <item android:id="@+id/menu_liked" android:title="@string/menu_liked" />
+    <item android:id="@+id/menu_reload" android:title="@string/menu_reload" />
+    <item android:id="@+id/menu_start_page" android:title="@string/start_page" />
+    <item android:id="@+id/menu_exit" android:title="@string/exit" />
+</menu>
