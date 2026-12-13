@@ -33,7 +33,7 @@ settings.gradle
 
 ## Configure the wrapped site
 
-The app opens `https://example.com` by default. Launch `MainActivity` with the
+The app opens `https://open.spotify.com` (Spotify web player) by default. Launch `MainActivity` with the
 `com.ghost.app.START_URL` string extra to choose another HTTP or HTTPS URL.
 
 The extension runs on all sites and reads the standard Media Session API and

@@ -125,10 +125,13 @@ class MainActivity : AppCompatActivity() {
     private fun createSession() {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
-            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
+            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .build()
 
         session = GeckoSession(settings).apply {
+            permissionDelegate = sitePermissions
+            navigationDelegate = navigation
             open(runtime)
             geckoView.setSession(this)
             loadUri(startUrl())
@@ -144,6 +147,45 @@ class MainActivity : AppCompatActivity() {
         } else {
             DEFAULT_START_URL
         }
+    }
+
+    // Spotify needs Widevine DRM (EME) and audible autoplay to play music.
+    private val sitePermissions = object : GeckoSession.PermissionDelegate {
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission
+        ): GeckoResult<Int> {
+            val allowed = when (perm.permission) {
+                GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> true
+                else -> false
+            }
+            return GeckoResult.fromValue(
+                if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+            )
+        }
+    }
+
+    private var canGoBack = false
+
+    private val navigation = object : GeckoSession.NavigationDelegate {
+        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+            this@MainActivity.canGoBack = canGoBack
+        }
+
+        // Pop-ups (e.g. "Log in with Google") open in the same view.
+        override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+            session.loadUri(uri)
+            return null
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (canGoBack) session?.goBack() else super.onBackPressed()
     }
 
     private val messageDelegate = object : WebExtension.MessageDelegate {
@@ -193,7 +235,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_START_URL = "com.ghost.app.START_URL"
-        private const val DEFAULT_START_URL = "https://example.com"
+        private const val DEFAULT_START_URL = "https://open.spotify.com"
         private const val EXTENSION_URI = "resource://android/assets/extension/"
         private const val EXTENSION_ID = "ghost-bridge@example.com"
         private const val NATIVE_APP = "ghost"
