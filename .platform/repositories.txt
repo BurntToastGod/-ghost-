@@ -1,0 +1,1 @@
+maven.mozilla.org	https://maven.mozilla.org/maven2/
