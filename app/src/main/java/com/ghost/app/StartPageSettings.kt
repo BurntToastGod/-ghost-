@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 
 object StartPageSettings {
-    const val DEFAULT_URL = "https://example.com"
+    const val DEFAULT_URL = "https://accounts.spotify.com/en/login"
     private const val PREFS = "ghost_settings"
     private const val KEY_START_URL = "start_url"
 
