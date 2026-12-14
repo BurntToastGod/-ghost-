@@ -1,0 +1,11 @@
+v=7
+g=3
+repos=https://repo1.maven.org/maven2,https://dl.google.com/android/maven2,https://maven.mozilla.org/maven2
+app|androidx.appcompat:appcompat:1.7.0|
+app|androidx.core:core-ktx:1.15.0|
+app|androidx.media:media:1.7.0|
+app|com.google.android.gms:play-services-auth:21.2.0|
+app|com.google.firebase:firebase-analytics:22.1.2|
+app|kotlin-stdlib|
+app|org.jetbrains.compose.components:components-resources:1.11.1|
+app|org.mozilla.geckoview:geckoview:135.0.20250216192613|
