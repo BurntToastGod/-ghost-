@@ -1,9 +1,10 @@
+// Spotify web player control buttons. Unverified against the live site; adjust if they stop matching.
 const SITE_CONTROLS = {
-  playPause: "",
-  play: "",
-  pause: "",
-  next: "",
-  previous: ""
+  playPause: 'button[data-testid="control-button-playpause"]',
+  play: 'button[data-testid="control-button-playpause"][aria-label="Play"]',
+  pause: 'button[data-testid="control-button-playpause"][aria-label="Pause"]',
+  next: 'button[data-testid="control-button-skip-forward"]',
+  previous: 'button[data-testid="control-button-skip-back"]'
 };
 
 let lastPublishedState = "";
@@ -110,8 +111,44 @@ function handleCommand(message) {
 
 browser.runtime.onMessage.addListener(handleCommand);
 
+// Soft ad handling: mute and skip ad playback in the page. This never blocks network hosts,
+// so music CDNs (*.scdn.co, *.spotifycdn.com) keep working.
+const AD_MARKERS = [
+  '[data-testid="ad-badge"]',
+  '[data-testid="context-item-info-ad"]',
+  'a[href*="adclick"]'
+];
+let mutedForAd = false;
+let skippedForAd = false;
+
+function isAdPlaying() {
+  return AD_MARKERS.some((selector) => document.querySelector(selector) !== null);
+}
+
+function handleAdState() {
+  const media = activeMedia();
+  const adActive = isAdPlaying();
+  if (adActive && media) {
+    if (!mutedForAd) {
+      mutedForAd = true;
+      media.muted = true;
+    }
+    // Skip at most once per ad, so a false match cannot skip through the queue.
+    if (!skippedForAd) {
+      skippedForAd = clickSiteControl(SITE_CONTROLS.next);
+    }
+  } else {
+    skippedForAd = false;
+    if (mutedForAd) {
+      mutedForAd = false;
+      if (media) media.muted = false;
+    }
+  }
+}
+
 function startObserving() {
   observeMediaElements();
+  setInterval(handleAdState, 1000);
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {

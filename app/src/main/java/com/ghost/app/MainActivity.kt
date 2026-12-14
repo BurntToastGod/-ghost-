@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
     private fun sessionSettings() = GeckoSessionSettings.Builder()
         .usePrivateMode(false)
         .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
-        .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+        .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
         .build()
 
     private fun createSession() {
