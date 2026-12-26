@@ -31,7 +31,7 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ghost-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
