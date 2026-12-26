@@ -52,6 +52,6 @@ dependencies {
     // Stable 135 release (newer versions need AGP 9.1 + compileSdk 36)
     implementation "org.mozilla.geckoview:geckoview:135.0.20250216192613"
     implementation "androidx.core:core-ktx:1.15.0"
-    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.appcompat:appcompat:1.8.0"
     implementation "androidx.media:media:1.7.0"
 }
