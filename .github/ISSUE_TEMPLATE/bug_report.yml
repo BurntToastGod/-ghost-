@@ -1,0 +1,36 @@
+name: Bug report
+description: Report an implementation problem
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Provide the exact steps and start URL.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device or emulator
+      placeholder: "Pixel 7 / Android 14"
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Use the APK version or commit SHA.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste sanitized Logcat output. Remove credentials and personal data.
