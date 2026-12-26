@@ -15,6 +15,7 @@ class GhostApplication : Application() {
     val geckoRuntime: GeckoRuntime by lazy {
         val settings = GeckoRuntimeSettings.Builder()
             .consoleOutput(true)
+            .lowMemoryDetection(true)
             .build()
         GeckoRuntime.create(this, settings)
     }
