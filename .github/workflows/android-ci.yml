@@ -1,11 +1,15 @@
-name: Build debug APK
+name: Android CI
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  android-build:
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
@@ -23,7 +27,10 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Run unit test task
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: ghost-debug-apk

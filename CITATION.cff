@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the repository."
+title: "Ghost"
+type: software
+abstract: "An Android GeckoView web wrapper with WebExtension media integration."
+repository-code: "https://github.com/BurntToastGod/-ghost-"
+url: "https://github.com/BurntToastGod/-ghost-"
+version: "1.0"
