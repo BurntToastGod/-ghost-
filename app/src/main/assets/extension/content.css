@@ -1,20 +1,20 @@
 /* Mobile adaptation of the Spotify desktop web player. Selectors are unverified against the live site. */
 @media (max-width: 768px) {
   /* Hide promotional and install banners. */
-  [data-testid="upsell-banner"],
-  [data-testid="download-desktop-app-button"],
-  [data-testid="install-app-button"] {
+  html[data-ghost-mobile="true"] [data-testid="upsell-banner"],
+  html[data-ghost-mobile="true"] [data-testid="download-desktop-app-button"],
+  html[data-ghost-mobile="true"] [data-testid="install-app-button"] {
     display: none !important;
   }
 
   /* Narrow the left library sidebar so the main view gets the width. */
-  nav[aria-label="Main"] {
+  html[data-ghost-mobile="true"] nav[aria-label="Main"] {
     max-width: 64px !important;
     min-width: 64px !important;
   }
 
   /* Compact the now-playing bar. */
-  footer[data-testid="now-playing-bar"] {
+  html[data-ghost-mobile="true"] footer[data-testid="now-playing-bar"] {
     min-height: 56px !important;
     height: 56px !important;
   }

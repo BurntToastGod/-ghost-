@@ -2,14 +2,18 @@ package com.ghost.app
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.bluetooth.BluetoothDevice
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaMetadataCompat
@@ -17,6 +21,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.media.MediaBrowserServiceCompat
 
 class GhostMediaService : MediaBrowserServiceCompat() {
@@ -25,7 +30,14 @@ class GhostMediaService : MediaBrowserServiceCompat() {
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
     private var commandListener: ((String) -> Unit)? = null
+    private var stoppedListener: (() -> Unit)? = null
     private var isPlaying = false
+    private var currentTitle: String? = null
+    private var currentArtist: String? = null
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private var sleepRunnable: Runnable? = null
+    private var inactivityRunnable: Runnable? = null
+    private var connectionReceiverRegistered = false
 
     inner class LocalBinder : Binder() {
         fun getService(): GhostMediaService = this@GhostMediaService
@@ -33,6 +45,10 @@ class GhostMediaService : MediaBrowserServiceCompat() {
 
     fun setCommandListener(listener: ((String) -> Unit)?) {
         commandListener = listener
+    }
+
+    fun setStoppedListener(listener: (() -> Unit)?) {
+        stoppedListener = listener
     }
 
     override fun onCreate() {
@@ -44,17 +60,29 @@ class GhostMediaService : MediaBrowserServiceCompat() {
                 MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
             )
-            isActive = true
+            isActive = StartPageSettings.androidAuto(this@GhostMediaService)
         }
         sessionToken = mediaSession.sessionToken
-        startForeground(NOTIFICATION_ID, buildNotification())
+        registerConnectionReceiver()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_COMMAND) {
-            handleCommand(intent.getStringExtra(EXTRA_COMMAND))
+        when (intent?.action) {
+            ACTION_START -> {
+                StartPageSettings.setServiceRunning(this, true)
+                startForeground(NOTIFICATION_ID, buildNotification())
+                scheduleInactivityShutdown()
+            }
+            ACTION_STOP -> {
+                stopService()
+                return START_NOT_STICKY
+            }
+            ACTION_COMMAND -> {
+                startForeground(NOTIFICATION_ID, buildNotification(isPlaying = isPlaying))
+                handleCommand(intent.getStringExtra(EXTRA_COMMAND))
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -90,7 +118,11 @@ class GhostMediaService : MediaBrowserServiceCompat() {
         isPlaying: Boolean,
         position: Long
     ) {
+        val wasPlaying = this.isPlaying
         this.isPlaying = isPlaying
+        currentTitle = title
+        currentArtist = artist
+        mediaSession.isActive = StartPageSettings.androidAuto(this)
 
         mediaSession.setMetadata(
             MediaMetadataCompat.Builder()
@@ -117,6 +149,17 @@ class GhostMediaService : MediaBrowserServiceCompat() {
                 .build()
         )
         startForeground(NOTIFICATION_ID, buildNotification(title, artist, isPlaying))
+        if (wasPlaying != isPlaying) {
+            updateSleepTimer(isPlaying)
+            scheduleInactivityShutdown()
+        }
+    }
+
+    fun applySettings() {
+        mediaSession.isActive = StartPageSettings.androidAuto(this)
+        startForeground(NOTIFICATION_ID, buildNotification(isPlaying = isPlaying))
+        scheduleInactivityShutdown()
+        updateSleepTimer(isPlaying)
     }
 
     private fun handleCommand(command: String?) {
@@ -126,18 +169,24 @@ class GhostMediaService : MediaBrowserServiceCompat() {
                 isPlaying = !isPlaying
                 if (isPlaying) requestAudioFocus() else abandonAudioFocus()
                 updateLocalPlaybackState()
+                updateSleepTimer(isPlaying)
+                scheduleInactivityShutdown()
                 commandListener?.invoke(action)
             }
             COMMAND_PLAY -> {
                 isPlaying = true
                 requestAudioFocus()
                 updateLocalPlaybackState()
+                updateSleepTimer(true)
+                scheduleInactivityShutdown()
                 commandListener?.invoke(action)
             }
             COMMAND_PAUSE -> {
                 isPlaying = false
                 abandonAudioFocus()
                 updateLocalPlaybackState()
+                updateSleepTimer(false)
+                scheduleInactivityShutdown()
                 commandListener?.invoke(action)
             }
             COMMAND_NEXT, COMMAND_PREVIOUS -> commandListener?.invoke(action)
@@ -202,8 +251,8 @@ class GhostMediaService : MediaBrowserServiceCompat() {
     }
 
     private fun buildNotification(
-        title: String = getString(R.string.app_name),
-        artist: String = getString(R.string.media_ready),
+        title: String = currentTitle ?: getString(R.string.app_name),
+        artist: String = currentArtist ?: getString(R.string.media_ready),
         isPlaying: Boolean = false
     ): Notification {
         val activityIntent = Intent(this, MainActivity::class.java)
@@ -219,36 +268,37 @@ class GhostMediaService : MediaBrowserServiceCompat() {
             android.R.drawable.ic_media_play
         }
 
-        return NotificationCompat.Builder(this, NotificationHelper.CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(artist)
+            .setSubText(getString(R.string.this_phone))
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(contentPendingIntent)
-            .setOngoing(isPlaying)
-            .addAction(
-                android.R.drawable.ic_media_previous,
-                getString(R.string.previous),
-                commandPendingIntent(COMMAND_PREVIOUS, 2)
-            )
-            .addAction(
-                playPauseIcon,
-                if (isPlaying) getString(R.string.pause) else getString(R.string.play),
-                commandPendingIntent(
-                    if (isPlaying) COMMAND_PAUSE else COMMAND_PLAY,
-                    1
+            .setOngoing(true)
+        if (StartPageSettings.androidAuto(this)) {
+            builder
+                .addAction(
+                    android.R.drawable.ic_media_previous,
+                    getString(R.string.previous),
+                    commandPendingIntent(COMMAND_PREVIOUS, 2)
                 )
-            )
-            .addAction(
-                android.R.drawable.ic_media_next,
-                getString(R.string.next),
-                commandPendingIntent(COMMAND_NEXT, 3)
-            )
-            .setStyle(
-                androidx.media.app.NotificationCompat.MediaStyle()
-                    .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
-            .build()
+                .addAction(
+                    playPauseIcon,
+                    if (isPlaying) getString(R.string.pause) else getString(R.string.play),
+                    commandPendingIntent(if (isPlaying) COMMAND_PAUSE else COMMAND_PLAY, 1)
+                )
+                .addAction(
+                    android.R.drawable.ic_media_next,
+                    getString(R.string.next),
+                    commandPendingIntent(COMMAND_NEXT, 3)
+                )
+                .setStyle(
+                    androidx.media.app.NotificationCompat.MediaStyle()
+                        .setMediaSession(mediaSession.sessionToken)
+                        .setShowActionsInCompactView(0, 1, 2)
+                )
+        }
+        return builder.build()
     }
 
     private fun commandPendingIntent(command: String, requestCode: Int): PendingIntent {
@@ -277,6 +327,13 @@ class GhostMediaService : MediaBrowserServiceCompat() {
 
     override fun onDestroy() {
         commandListener = null
+        stoppedListener = null
+        timerHandler.removeCallbacksAndMessages(null)
+        if (connectionReceiverRegistered) {
+            unregisterReceiver(connectionReceiver)
+            connectionReceiverRegistered = false
+        }
+        StartPageSettings.setServiceRunning(this, false)
         abandonAudioFocus()
         mediaSession.isActive = false
         mediaSession.release()
@@ -284,9 +341,85 @@ class GhostMediaService : MediaBrowserServiceCompat() {
         super.onDestroy()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (StartPageSettings.stopOnRecentSwipe(this)) stopService()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    fun noteActivity() {
+        scheduleInactivityShutdown()
+    }
+
+    private fun stopService() {
+        isPlaying = false
+        abandonAudioFocus()
+        mediaSession.isActive = false
+        updateSleepTimer(false)
+        StartPageSettings.setServiceRunning(this, false)
+        stoppedListener?.invoke()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun scheduleInactivityShutdown() {
+        inactivityRunnable?.let(timerHandler::removeCallbacks)
+        inactivityRunnable = null
+        if (isPlaying) return
+        val minutes = StartPageSettings.inactivityTimer(this).minutes
+        if (minutes == 0) return
+        val runnable = Runnable { stopService() }
+        inactivityRunnable = runnable
+        timerHandler.postDelayed(runnable, minutes * 60_000L)
+    }
+
+    private fun updateSleepTimer(playing: Boolean) {
+        sleepRunnable?.let(timerHandler::removeCallbacks)
+        sleepRunnable = null
+        val minutes = StartPageSettings.sleepTimer(this).minutes
+        if (!playing || minutes == 0) return
+        val runnable = Runnable { handleCommand(COMMAND_PAUSE) }
+        sleepRunnable = runnable
+        timerHandler.postDelayed(runnable, minutes * 60_000L)
+    }
+
+    private fun registerConnectionReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_HEADSET_PLUG)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        }
+        try {
+            ContextCompat.registerReceiver(this, connectionReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            connectionReceiverRegistered = true
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Bluetooth connection triggers are unavailable without Bluetooth permission", error)
+        }
+    }
+
+    private val connectionReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_HEADSET_PLUG -> when (intent.getIntExtra("state", -1)) {
+                    1 -> if (StartPageSettings.playOnHeadphones(context)) handleCommand(COMMAND_PLAY)
+                    0 -> if (StartPageSettings.stopOnHeadphonesDisconnect(context)) {
+                        handleCommand(COMMAND_PAUSE)
+                    }
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED ->
+                    if (StartPageSettings.playOnBluetooth(context)) handleCommand(COMMAND_PLAY)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED ->
+                    if (StartPageSettings.stopOnBluetoothDisconnect(context)) {
+                        handleCommand(COMMAND_PAUSE)
+                    }
+            }
+        }
+    }
+
     companion object {
         const val ACTION_LOCAL_BIND = "com.ghost.app.LOCAL_BIND"
         const val ACTION_COMMAND = "com.ghost.app.MEDIA_COMMAND"
+        const val ACTION_START = "com.ghost.app.MEDIA_START"
+        const val ACTION_STOP = "com.ghost.app.MEDIA_STOP"
         const val EXTRA_COMMAND = "command"
         const val NOTIFICATION_ID = 1
 

@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <application
         android:name=".GhostApplication"
@@ -29,7 +30,7 @@
         <activity
             android:name=".StartPageActivity"
             android:exported="true"
-            android:label="@string/start_page"
+            android:label="@string/app_settings"
             android:theme="@style/Theme.AppCompat.DayNight" />
 
         <service

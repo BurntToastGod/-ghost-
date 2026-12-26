@@ -1,7 +1,8 @@
-# Ghost
+# Spotifuck
 
-Ghost is a generic Android web-wrapper framework built with GeckoView. It is
-not tied to a particular streaming service or website.
+Spotifuck is an Android GeckoView app for the official Spotify web player.
+Sign-in, account creation, and third-party sign-in are handled by Spotify's
+first-party pages inside the app; Spotifuck does not collect account credentials.
 
 ## Project layout
 
@@ -33,19 +34,20 @@ settings.gradle
 
 ## Configure the wrapped site
 
-The app opens `https://example.com` by default. Launch `MainActivity` with the
+The app opens Spotify's official sign-in page by default; sign-in, account
+creation, and third-party authentication stay within Spotify's pages. Launch `MainActivity` with the
 `com.ghost.app.START_URL` string extra to choose another HTTP or HTTPS URL.
 
-Use the hamburger button in the app bar to open **App settings**. The drawer
-lets you change the start URL, switch between desktop and mobile viewports,
-and enable private browsing. Settings are saved locally and applied when the
-page is reloaded.
+Use the red logo button in the app bar to open **App settings**. The **Start**
+button controls the foreground media service; while it is running, the toolbar
+also shows refresh and stop controls. Settings are saved locally.
 
-The extension runs on all sites and reads the standard Media Session API and
-HTML audio/video elements. To support site-specific play, next, or previous
-controls, set the corresponding CSS selectors (`playPause`, `play`, `pause`,
-`next`, and `previous`) in `SITE_CONTROLS` at the top of
-`app/src/main/assets/extension/content.js`.
+The extension runs on pages and reads the standard Media Session API and HTML
+audio/video elements. To support site-specific play, next, or previous controls,
+set the corresponding CSS selectors (`playPause`, `play`, `pause`, `next`, and
+`previous`) in `SITE_CONTROLS` at the top of
+`app/src/main/assets/extension/content.js`. HTTPS interception is intentionally
+not supported.
 
 ## Build
 

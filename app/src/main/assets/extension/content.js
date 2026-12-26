@@ -10,6 +10,54 @@ const SITE_CONTROLS = {
 let lastPublishedState = "";
 let publishTimer;
 const observedMedia = new WeakSet();
+let appearanceSettings = {
+  guiHackMode: "MOBILE_CSS_JS",
+  forceEnglish: false,
+  autoCloseNowPlaying: false
+};
+let originalDocumentLanguage;
+let attemptedClosePath;
+
+function applyAppearanceSettings() {
+  if (originalDocumentLanguage === undefined) {
+    originalDocumentLanguage = document.documentElement?.lang || "";
+  }
+  const mobileMode = appearanceSettings.guiHackMode === "MOBILE_CSS_JS";
+  document.documentElement?.setAttribute("data-ghost-mobile", String(mobileMode));
+  const styleId = "ghost-mobile-tweaks";
+  let style = document.getElementById(styleId);
+  if (mobileMode) {
+    if (!style) {
+      style = document.createElement("style");
+      style.id = styleId;
+      style.textContent = `
+        html, body { max-width: 100vw !important; overflow-x: hidden !important; }
+        #main { min-width: 0 !important; }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+  } else {
+    style?.remove();
+  }
+  if (appearanceSettings.forceEnglish) {
+    document.documentElement.lang = "en";
+  } else {
+    document.documentElement.lang = originalDocumentLanguage;
+  }
+  closeNowPlayingViewIfRequested();
+}
+
+function closeNowPlayingViewIfRequested() {
+  if (!appearanceSettings.autoCloseNowPlaying || !/\/now-playing(?:\/|$)/i.test(location.pathname)) {
+    return;
+  }
+  if (attemptedClosePath === location.pathname) return;
+  attemptedClosePath = location.pathname;
+  const closeButton = document.querySelector(
+    'button[data-testid="close-button"], button[aria-label="Close"]'
+  );
+  closeButton?.click();
+}
 
 function activeMedia() {
   const media = [...document.querySelectorAll("audio, video")];
@@ -84,6 +132,15 @@ function pauseMedia(media) {
 }
 
 function handleCommand(message) {
+  if (message?.type === "SETTINGS") {
+    appearanceSettings = {
+      guiHackMode: message.guiHackMode || "NONE",
+      forceEnglish: message.forceEnglish === true,
+      autoCloseNowPlaying: message.autoCloseNowPlaying === true
+    };
+    applyAppearanceSettings();
+    return;
+  }
   const media = activeMedia();
   switch (message?.type) {
     case "PLAY":
@@ -157,6 +214,7 @@ function startObserving() {
         }
       }
     }
+    closeNowPlayingViewIfRequested();
     schedulePublish();
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
