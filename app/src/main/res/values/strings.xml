@@ -21,4 +21,7 @@
     <string name="exit">Exit</string>
     <string name="menu_open">Open menu</string>
     <string name="menu_reload">Reload</string>
+    <string name="loading">Loading Ghost…</string>
+    <string name="load_error">Ghost could not load this page.</string>
+    <string name="retry">Retry</string>
 </resources>

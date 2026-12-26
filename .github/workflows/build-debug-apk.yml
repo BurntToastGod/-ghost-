@@ -20,6 +20,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Reject clone branding
+        run: |
+          if grep -RniE 'Spotifuck|spotifuck|GUI Hack Mode|Enable MITM Proxy|Triggered Actions' app/src/main; then
+            echo "Leaked clone branding or dead settings found" >&2
+            exit 1
+          fi
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 

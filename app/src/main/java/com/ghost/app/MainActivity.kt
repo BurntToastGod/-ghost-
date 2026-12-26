@@ -36,6 +36,9 @@ import org.mozilla.geckoview.WebExtension
 
 class MainActivity : AppCompatActivity() {
     private lateinit var geckoView: GeckoView
+    private lateinit var loadingOverlay: View
+    private lateinit var errorOverlay: View
+    private lateinit var errorMessage: TextView
     private lateinit var popupContainer: View
     private lateinit var popupView: GeckoView
     private lateinit var popupTitle: TextView
@@ -83,6 +86,18 @@ class MainActivity : AppCompatActivity() {
         showLastCrashIfAny()
 
         geckoView = findViewById(R.id.gecko_view)
+        loadingOverlay = findViewById(R.id.loading_overlay)
+        errorOverlay = findViewById(R.id.error_overlay)
+        errorMessage = findViewById(R.id.error_message)
+        findViewById<Button>(R.id.retry_button).setOnClickListener {
+            errorOverlay.visibility = View.GONE
+            loadingOverlay.visibility = View.VISIBLE
+            if (session != null) {
+                session?.reload()
+            } else {
+                loadExtensionAndSession()
+            }
+        }
         popupContainer = findViewById(R.id.popup_container)
         popupView = findViewById(R.id.popup_view)
         popupTitle = findViewById(R.id.popup_title)
@@ -162,12 +177,37 @@ class MainActivity : AppCompatActivity() {
         if (session != null) return
         val start = startUrl()
         loadedStartUrl = start
+        showLoading()
         session = GeckoSession(sessionSettings()).apply {
             permissionDelegate = sitePermissions
             navigationDelegate = navigation
             open(runtime)
             geckoView.setSession(this)
             loadUri(start)
+        }
+    }
+
+    private fun showLoading() {
+        if (!::loadingOverlay.isInitialized) return
+        runOnUiThread {
+            errorOverlay.visibility = View.GONE
+            loadingOverlay.visibility = View.VISIBLE
+            loadingOverlay.postDelayed({
+                if (loadingOverlay.visibility == View.VISIBLE) showLoadError()
+            }, 20_000L)
+        }
+    }
+
+    private fun hideLoading() {
+        if (!::loadingOverlay.isInitialized) return
+        runOnUiThread { loadingOverlay.visibility = View.GONE }
+    }
+
+    private fun showLoadError() {
+        if (!::errorOverlay.isInitialized) return
+        runOnUiThread {
+            loadingOverlay.visibility = View.GONE
+            errorOverlay.visibility = View.VISIBLE
         }
     }
 
@@ -204,6 +244,19 @@ class MainActivity : AppCompatActivity() {
             this@MainActivity.canGoBack = canGoBack
         }
 
+        override fun onLocationChange(
+            session: GeckoSession,
+            url: String?,
+            perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+            hasUserGesture: Boolean
+        ) {
+            val location = url ?: return
+            runOnUiThread {
+                hideLoading()
+                errorOverlay.visibility = View.GONE
+            }
+        }
+
         // Sign-in pop-ups need a real second window so authentication can
         // return to the wrapped site and close itself.
         override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
@@ -227,6 +280,16 @@ class MainActivity : AppCompatActivity() {
                 hasUserGesture: Boolean
             ) {
                 popupTitle.text = url?.let { Uri.parse(it).host } ?: ""
+                val host = url?.let { Uri.parse(it).host?.lowercase() }
+                if (host != null && host != "accounts.spotify.com" &&
+                    (host == "open.spotify.com" || host.endsWith(".spotify.com"))
+                ) {
+                    runOnUiThread {
+                        closePopup()
+                        showLoading()
+                        this@MainActivity.session?.loadUri(url)
+                    }
+                }
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
@@ -270,7 +333,10 @@ class MainActivity : AppCompatActivity() {
             menuInflater.inflate(R.menu.ghost_menu, menu)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    R.id.menu_reload -> session?.reload()
+                    R.id.menu_reload -> {
+                        showLoading()
+                        session?.reload()
+                    }
                     R.id.menu_app_settings ->
                         startActivity(Intent(this@MainActivity, StartPageActivity::class.java))
                     R.id.menu_exit -> finish()
@@ -283,6 +349,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openPage(url: String) {
         closePopup()
+        showLoading()
         session?.loadUri(url)
     }
 
@@ -294,6 +361,7 @@ class MainActivity : AppCompatActivity() {
         if (start != loadedStartUrl) {
             loadedStartUrl = start
             closePopup()
+            showLoading()
             current.loadUri(start)
         }
     }

@@ -33,13 +33,12 @@ settings.gradle
 
 ## Configure the wrapped site
 
-The app opens `https://example.com` by default. Launch `MainActivity` with the
+The app opens `https://open.spotify.com/` by default. Launch `MainActivity` with the
 `com.ghost.app.START_URL` string extra to choose another HTTP or HTTPS URL.
 
-Use the hamburger button in the app bar to open **App settings**. The drawer
-lets you change the start URL, switch between desktop and mobile viewports,
-and enable private browsing. Settings are saved locally and applied when the
-page is reloaded.
+Use the hamburger button in the app bar to open **App settings**. The settings
+screen lets you change the start URL. Settings are saved locally and applied
+when the page is reloaded.
 
 The extension runs on all sites and reads the standard Media Session API and
 HTML audio/video elements. To support site-specific play, next, or previous
