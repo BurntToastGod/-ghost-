@@ -231,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         val trace = file.readText()
         file.delete()
         AlertDialog.Builder(this)
-            .setTitle("Spotifuck crashed last time")
+            .setTitle("Ghost crashed last time")
             .setMessage(trace.take(4000))
             .setPositiveButton("Copy") { _, _ ->
                 getSystemService(ClipboardManager::class.java)
